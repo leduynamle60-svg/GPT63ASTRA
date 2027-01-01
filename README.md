@@ -1,27 +1,31 @@
 # Chat AI + Roblox Studio Bridge
 
-The web chat can read the current Roblox Studio selection and propose a multi-object build. The Studio plugin shows the JSON plan and waits for **Apply** or **Reject**. Supported classes include Models, primitive Parts and VehicleSeats, Attachments, common constraints/joints, basic GUI trees, SpecialMesh assets, Animation/Animator instances, and KeyframeSequence drafts. Builds are limited to 80 allowlisted objects and validated properties/references.
+Ứng dụng chat AI có thể đọc selection trong Roblox Studio và đề xuất dựng nhiều object cùng lúc. Plugin hiển thị kế hoạch, chờ ông bấm **Apply** hoặc **Reject**. Các loại hỗ trợ gồm Model, Part, VehicleSeat, Attachment, constraint, GUI cơ bản, SpecialMesh dùng asset có sẵn và animation draft. Mỗi lần dựng tối đa 80 object.
 
-Generated Script and LocalScript drafts are placed directly in ServerStorage with `Enabled = false`, then opened in the Script Editor for review. ModuleScripts are also stored in ServerStorage. They are never enabled or moved into a running service by the plugin. Review generated code yourself before moving or enabling it. Animation keyframes are drafts; publishing an animation asset and testing it on the target rig still require manual Studio steps. A VehicleSeat and wheel constraints may need additional tuning or a reviewed control script before the vehicle is drivable.
+Script/LocalScript do AI tạo được đặt trong `ServerStorage`, để `Enabled = false` và mở trong Script Editor cho ông xem. Plugin không tự bật hoặc chạy script. Hãy tự kiểm tra code trước khi chuyển nó sang service đang chạy. Keyframe animation chỉ là bản nháp; publish animation và chạy thử trên rig vẫn cần thao tác trong Studio. Xe có thể cần tune constraint và script điều khiển trước khi lái được.
 
-## Render setup
+## Cấu hình Render
 
-Deploy this repository as a Render Web Service using `render.yaml`. Set these secrets in the Render dashboard under **Environment**:
+Deploy repo này thành Web Service trên Render, dùng `render.yaml`. Trong Render, mở service → **Environment** và thêm:
 
-- `FOSTA_API_KEY`: API key for the configured FOSTA-compatible Responses API.
-- `CHAT_PASSWORD`: password for the web chat login.
-- `ROBLOX_BRIDGE_TOKEN`: a long, random token shared with the Studio plugin. Keep it private.
-- `SUPABASE_URL`: the Supabase project's URL.
-- `SUPABASE_SERVICE_ROLE_KEY`: the server-only service role key. Never put this in browser code or share it.
+- `FOSTA_API_KEY`: API key của dịch vụ FOSTA.
+- `CHAT_PASSWORD`: mật khẩu đăng nhập web chat.
+- `ROBLOX_BRIDGE_TOKEN`: chuỗi bí mật dùng chung với plugin Studio.
+- `SUPABASE_URL`: URL project Supabase.
+- `SUPABASE_SERVICE_ROLE_KEY`: service role key của Supabase, chỉ dùng ở backend.
 
-`CHAT_USERNAME` defaults to `admin`; `FOSTA_BASE_URL` is already set in `render.yaml`. The service refuses to start on Render if `CHAT_PASSWORD` is missing. Redeploy after saving environment changes.
+Username mặc định là `admin`; `FOSTA_BASE_URL` đã khai báo trong `render.yaml`. Sau khi thêm hoặc sửa biến môi trường, deploy lại service.
 
-## Supabase chat history
+## Tạo bảng lịch sử trong Supabase
 
-Create a Supabase project, open its **SQL Editor**, and run:
+Đây là đoạn SQL cần chạy. Nó **chỉ tạo hai bảng và index**, rồi bật Row Level Security; không xóa dữ liệu hiện có.
+
+1. Mở project Supabase của ông.
+2. Chọn **SQL Editor** ở thanh bên trái, rồi bấm **New query**.
+3. Dán toàn bộ đoạn dưới vào cửa sổ query và bấm **Run**.
 
 ```sql
-create table public.conversations (
+create table if not exists public.conversations (
 	id uuid primary key,
 	owner text not null,
 	title text not null,
@@ -29,9 +33,11 @@ create table public.conversations (
 	created_at timestamptz not null,
 	updated_at timestamptz not null
 );
-create index conversations_owner_updated on public.conversations (owner, updated_at desc);
 
-create table public.messages (
+create index if not exists conversations_owner_updated
+	on public.conversations (owner, updated_at desc);
+
+create table if not exists public.messages (
 	id bigint generated always as identity primary key,
 	conversation_id uuid not null references public.conversations(id) on delete cascade,
 	role text not null check (role in ('user', 'assistant')),
@@ -40,26 +46,33 @@ create table public.messages (
 	image_urls jsonb not null default '[]'::jsonb,
 	created_at timestamptz not null
 );
-create index messages_conversation_id on public.messages (conversation_id, id);
+
+create index if not exists messages_conversation_id
+	on public.messages (conversation_id, id);
 
 alter table public.conversations enable row level security;
 alter table public.messages enable row level security;
 ```
 
-In Supabase **Project Settings → API**, copy the project URL to `SUPABASE_URL` and the `service_role` key to `SUPABASE_SERVICE_ROLE_KEY` in Render **Environment**. The app talks to Supabase from its backend; the service role key is never sent to the browser. The service-role key bypasses RLS, so keep it private and do not add it to GitHub. Redeploy after setting these values. Chats are stored per authenticated username and remain available across browser sessions and app deploys.
+`conversations` lưu danh sách chat; `messages` lưu nội dung, context và ảnh đã thu nhỏ. Khi SQL chạy xong, mở Supabase **Project Settings → API**:
 
-The old browser-only Gradio history and any previous SQLite chats are not automatically imported. New user text and scaled image attachments are stored with each conversation and reused as model context.
+- Copy **Project URL** vào Render biến `SUPABASE_URL`.
+- Copy key **service_role** vào Render biến `SUPABASE_SERVICE_ROLE_KEY`.
 
-## Install the Studio plugin
+App gọi Supabase từ server bằng service role key; key này không gửi xuống trình duyệt. Key có quyền cao và vượt qua RLS, nên chỉ dán trực tiếp vào Render Environment, tuyệt đối không gửi vào chat hoặc commit lên GitHub. Sau đó deploy lại Render. Các cuộc chat mới sẽ được lưu theo username và còn nguyên khi đóng trình duyệt hoặc deploy code mới.
 
-1. Copy the latest `RobloxStudioPlugin.lua` from this repository into Roblox Studio's local `Plugins` folder. On Windows this is usually `%LOCALAPPDATA%\Roblox\Plugins`. Replace any older copy, ensure the filename ends in `.lua` (not `.lua.txt`), then restart Studio.
-2. In Render, copy the deployed service URL (for example `https://your-service.onrender.com`). Do not include a path after the hostname.
-3. In Studio, open **Plugins > Chat AI > ChatBridge**. Enter the HTTPS app URL and the exact `ROBLOX_BRIDGE_TOKEN` value from Render, then connect.
-4. Log in to the web chat with the configured username and password. Ask it to build a scene, vehicle mockup, GUI, or animation draft.
-5. Review the scrollable build plan in the Studio plugin. Click **Apply proposal** to create the objects or **Reject proposal** to discard it.
+Lịch sử Gradio cũ chỉ lưu trong browser và dữ liệu SQLite cũ không tự nhập sang Supabase. Từ bản này trở đi, nội dung chat và ảnh mới sẽ lưu server-side rồi được đưa lại vào context của model.
 
-The plugin sends the selected instances' names, paths, and basic Part properties to the chat service while connected. The bridge only accepts authenticated plugin requests. Disconnect the plugin when it is not in use.
+## Cài plugin Roblox Studio
 
-## Local run
+1. Chép bản mới nhất `RobloxStudioPlugin.lua` vào thư mục Plugins của Roblox Studio. Trên Windows thường là `%LOCALAPPDATA%\Roblox\Plugins`. Thay file cũ, kiểm tra đuôi là `.lua` chứ không phải `.lua.txt`, rồi mở lại Studio.
+2. Lấy URL service Render, dạng `https://ten-app.onrender.com`.
+3. Trong Studio mở **Plugins → Chat AI → ChatBridge**. Nhập URL HTTPS và đúng giá trị `ROBLOX_BRIDGE_TOKEN` từ Render, rồi bấm **Connect**.
+4. Đăng nhập web chat bằng username/mật khẩu đã cấu hình. Nhờ AI dựng scene, xe mẫu, GUI hoặc animation draft.
+5. Xem kế hoạch trong plugin, bấm **Apply proposal** để tạo object hoặc **Reject proposal** để bỏ.
 
-Install `requirements.txt`, set `FOSTA_API_KEY`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`, then run `python app.py` and open `http://127.0.0.1:7860`. For local Studio testing, also set `ROBLOX_BRIDGE_TOKEN`; the web login is optional when `PORT` is not set.
+Plugin gửi tên, đường dẫn và một số property của selection lên chat khi đang kết nối. Chỉ plugin có bridge token đúng mới gọi được bridge. Ngắt kết nối khi không dùng.
+
+## Chạy trên máy
+
+Cài các package trong `requirements.txt`, đặt `FOSTA_API_KEY`, `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY`, rồi chạy `python app.py`. Mở `http://127.0.0.1:7860`. Nếu thử Roblox Studio local, cần đặt thêm `ROBLOX_BRIDGE_TOKEN`. Khi không có `PORT`, đăng nhập web có thể không bật.
