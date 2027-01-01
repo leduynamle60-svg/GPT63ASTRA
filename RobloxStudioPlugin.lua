@@ -1,5 +1,6 @@
 local HttpService = game:GetService("HttpService")
 local Selection = game:GetService("Selection")
+local ScriptEditorService = game:GetService("ScriptEditorService")
 
 local toolbar = plugin:CreateToolbar("Chat AI")
 local toggleButton = toolbar:CreateButton("ChatBridge", "Connect Chat AI to Roblox Studio", "")
@@ -10,9 +11,9 @@ local widgetInfo = DockWidgetPluginGuiInfo.new(
     true,
     false,
     380,
-    520,
+    680,
     320,
-    420
+    600
 )
 local widget = plugin:CreateDockWidgetPluginGui("ChatAIStudioBridge", widgetInfo)
 widget.Title = "Chat AI Studio Bridge"
@@ -96,7 +97,21 @@ local tokenInput = addInput("Dán ROBLOX_BRIDGE_TOKEN", "")
 local connectButton = addButton("Connect", Color3.fromRGB(72, 111, 226))
 local statusLabel = addLabel("Chưa kết nối", 36)
 local selectionLabel = addLabel("Selection: 0 objects", 26)
-local commandLabel = addLabel("Chưa có proposal chờ duyệt.", 70)
+local commandLabel = Instance.new("TextBox")
+commandLabel.Size = UDim2.new(1, 0, 0, 150)
+commandLabel.BackgroundColor3 = Color3.fromRGB(27, 34, 51)
+commandLabel.BorderSizePixel = 0
+commandLabel.ClearTextOnFocus = false
+commandLabel.Font = Enum.Font.Code
+commandLabel.TextSize = 12
+commandLabel.TextColor3 = Color3.fromRGB(224, 230, 245)
+commandLabel.TextXAlignment = Enum.TextXAlignment.Left
+commandLabel.TextYAlignment = Enum.TextYAlignment.Top
+commandLabel.TextWrapped = true
+commandLabel.MultiLine = true
+commandLabel.TextEditable = false
+commandLabel.Text = "Chưa có proposal chờ duyệt."
+commandLabel.Parent = root
 local applyButton = addButton("Apply proposal", Color3.fromRGB(39, 145, 105))
 local rejectButton = addButton("Reject proposal", Color3.fromRGB(165, 68, 79))
 applyButton.Visible = false
@@ -218,6 +233,150 @@ local function applyCommand(command)
         end
         return "Updated " .. tostring(changed) .. " selected Part(s)"
     end
+
+    if command.action == "build_scene" then
+        local objects = command.parameters.objects
+        local instances = {}
+        local created = {}
+        local rootInstances = {}
+        local scriptSources = {}
+        local enumProperties = {
+            Material = "Material", Shape = "PartType", Font = "Font",
+            TextXAlignment = "TextXAlignment", TextYAlignment = "TextYAlignment",
+            ActuatorType = "ActuatorType", LinearActuatorType = "LinearActuatorType",
+            EasingStyle = "EasingStyle", EasingDirection = "EasingDirection", RunContext = "RunContext",
+            FillDirection = "FillDirection", HorizontalAlignment = "HorizontalAlignment",
+            VerticalAlignment = "VerticalAlignment", SortOrder = "SortOrder",
+            AutomaticSize = "AutomaticSize", ZIndexBehavior = "ZIndexBehavior",
+            ApplyStrokeMode = "ApplyStrokeMode", LineJoinMode = "LineJoinMode",
+            RelativeTo = "ActuatorRelativeTo", Mode = "VelocityConstraintMode",
+            MeshType = "MeshType",
+        }
+        local vectorProperties = { Size = true, Position = true, Orientation = true }
+        local extraVectorProperties = {
+            Scale = true, Offset = true, VertexColor = true, Force = true,
+            MaxAxesForce = true, MaxAxesTorque = true, VectorVelocity = true,
+            WorldPosition = true, WorldAxis = true,
+        }
+        local udim2Properties = { CanvasSize = true, CellSize = true, CellPadding = true }
+        local udimProperties = {
+            Padding = true, PaddingLeft = true, PaddingRight = true,
+            PaddingTop = true, PaddingBottom = true, CornerRadius = true,
+        }
+        local roots = {
+            Workspace = workspace,
+            ServerStorage = game:GetService("ServerStorage"),
+            ReplicatedStorage = game:GetService("ReplicatedStorage"),
+            StarterGui = game:GetService("StarterGui"),
+            StarterPack = game:GetService("StarterPack"),
+            StarterPlayer = game:GetService("StarterPlayer"),
+        }
+
+        local function convertValue(className, property, value)
+            if property == "Color" or property == "BackgroundColor3" or property == "TextColor3" then
+                return toColor(value)
+            end
+            if property == "AnchorPoint" then
+                return Vector2.new(value[1], value[2])
+            end
+            if vectorProperties[property] or extraVectorProperties[property]
+                or (property == "AngularVelocity" and type(value) == "table") then
+                if className == "Pose" and (property == "Position" or property == "Orientation") then
+                    return value
+                end
+                if ({ ScreenGui = true, Frame = true, ScrollingFrame = true, TextLabel = true, TextButton = true, TextBox = true })[className] and (property == "Size" or property == "Position") then
+                    return UDim2.new(value[1], value[2], value[3], value[4])
+                end
+                return toVector(value)
+            end
+            if udim2Properties[property] then
+                return UDim2.new(value[1], value[2], value[3], value[4])
+            end
+            if udimProperties[property] then
+                if type(value) == "table" then
+                    return UDim.new(value[1], value[2])
+                end
+                return UDim.new(0, value)
+            end
+            if enumProperties[property] then
+                return Enum[enumProperties[property]][value]
+            end
+            return value
+        end
+
+        local ok, err = pcall(function()
+            for _, definition in ipairs(objects) do
+                local instance = Instance.new(definition.class)
+                instances[definition.id] = instance
+                table.insert(created, instance)
+                if definition.class == "Script" or definition.class == "LocalScript" then
+                    instance.Enabled = false
+                end
+                local posePosition, poseOrientation
+                for property, value in pairs(definition.properties) do
+                    if definition.class == "Pose" and property == "Position" then
+                        posePosition = value
+                    elseif definition.class == "Pose" and property == "Orientation" then
+                        poseOrientation = value
+                    elseif property == "Source" then
+                        scriptSources[instance] = value
+                    else
+                        instance[property] = convertValue(definition.class, property, value)
+                    end
+                end
+                if definition.class == "Pose" and (posePosition or poseOrientation) then
+                    local position = posePosition or { 0, 0, 0 }
+                    local orientation = poseOrientation or { 0, 0, 0 }
+                    instance.CFrame = CFrame.new(position[1], position[2], position[3])
+                        * CFrame.fromOrientation(math.rad(orientation[1]), math.rad(orientation[2]), math.rad(orientation[3]))
+                end
+            end
+
+            for _, definition in ipairs(objects) do
+                local instance = instances[definition.id]
+                if roots[definition.parent] then
+                    table.insert(rootInstances, instance)
+                else
+                    instance.Parent = instances[definition.parent]
+                end
+            end
+
+            for _, definition in ipairs(objects) do
+                if roots[definition.parent] then
+                    instances[definition.id].Parent = roots[definition.parent]
+                end
+            end
+
+            for _, definition in ipairs(objects) do
+                local instance = instances[definition.id]
+                for property, targetId in pairs(definition.references) do
+                    instance[property] = instances[targetId]
+                end
+            end
+
+            for scriptInstance, source in pairs(scriptSources) do
+                ScriptEditorService:UpdateSourceAsync(scriptInstance, function()
+                    return source
+                end)
+                local opened, openError = ScriptEditorService:OpenScriptDocumentAsync(scriptInstance)
+                if not opened then
+                    error("Could not open script draft for review: " .. tostring(openError))
+                end
+            end
+        end)
+
+        if not ok then
+            for index = #created, 1, -1 do
+                pcall(function() created[index]:Destroy() end)
+            end
+            error("Build failed; partial instances were removed: " .. tostring(err))
+        end
+
+        if #rootInstances > 0 then
+            Selection:Set(rootInstances)
+        end
+        return "Created " .. tostring(#objects) .. " Studio objects"
+    end
     error("Unsupported action")
 end
 
@@ -283,7 +442,7 @@ connectButton.MouseButton1Click:Connect(function()
                 if command and (not pendingCommand or pendingCommand.id ~= command.id) then
                     pendingCommand = command
                     local summary = command.summary ~= "" and command.summary or command.action
-                    commandLabel.Text = summary .. "\n" .. HttpService:JSONEncode(command.parameters)
+                    commandLabel.Text = summary .. "\n\n" .. HttpService:JSONEncode(command.parameters)
                     applyButton.Visible = true
                     rejectButton.Visible = true
                 elseif not command and not pendingCommand then

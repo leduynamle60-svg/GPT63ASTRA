@@ -1,6 +1,8 @@
 # Chat AI + Roblox Studio Bridge
 
-The web chat can read the current Roblox Studio selection and propose creating or modifying Parts. The Studio plugin shows the exact proposed values and waits for **Apply** or **Reject**; it never runs generated Luau code. Supported changes are limited to creating a Part or changing allowlisted properties on selected BaseParts.
+The web chat can read the current Roblox Studio selection and propose a multi-object build. The Studio plugin shows the JSON plan and waits for **Apply** or **Reject**. Supported classes include Models, primitive Parts and VehicleSeats, Attachments, common constraints/joints, basic GUI trees, SpecialMesh assets, Animation/Animator instances, and KeyframeSequence drafts. Builds are limited to 80 allowlisted objects and validated properties/references.
+
+Generated Script and LocalScript drafts are placed directly in ServerStorage with `Enabled = false`, then opened in the Script Editor for review. ModuleScripts are also stored in ServerStorage. They are never enabled or moved into a running service by the plugin. Review generated code yourself before moving or enabling it. Animation keyframes are drafts; publishing an animation asset and testing it on the target rig still require manual Studio steps. A VehicleSeat and wheel constraints may need additional tuning or a reviewed control script before the vehicle is drivable.
 
 ## Render setup
 
@@ -14,11 +16,11 @@ Deploy this repository as a Render Web Service using `render.yaml`. Set these se
 
 ## Install the Studio plugin
 
-1. Copy `RobloxStudioPlugin.lua` into Roblox Studio's local `Plugins` folder. On Windows this is usually `%LOCALAPPDATA%\Roblox\Plugins`. Create the folder if needed, save the file there, then restart Studio.
+1. Copy the latest `RobloxStudioPlugin.lua` from this repository into Roblox Studio's local `Plugins` folder. On Windows this is usually `%LOCALAPPDATA%\Roblox\Plugins`. Replace any older copy, ensure the filename ends in `.lua` (not `.lua.txt`), then restart Studio.
 2. In Render, copy the deployed service URL (for example `https://your-service.onrender.com`). Do not include a path after the hostname.
 3. In Studio, open **Plugins > Chat AI > ChatBridge**. Enter the HTTPS app URL and the exact `ROBLOX_BRIDGE_TOKEN` value from Render, then connect.
-4. Log in to the web chat with the configured username and password. Ask it to inspect the selection, create a Part, or change selected Parts.
-5. Review the proposal and its displayed parameters in the Studio plugin. Click **Apply proposal** to perform it or **Reject proposal** to discard it.
+4. Log in to the web chat with the configured username and password. Ask it to build a scene, vehicle mockup, GUI, or animation draft.
+5. Review the scrollable build plan in the Studio plugin. Click **Apply proposal** to create the objects or **Reject proposal** to discard it.
 
 The plugin sends the selected instances' names, paths, and basic Part properties to the chat service while connected. The bridge only accepts authenticated plugin requests. Disconnect the plugin when it is not in use.
 
