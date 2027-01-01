@@ -1,11 +1,17 @@
 ﻿import base64
 import io
+import json
 import os
+import re
 from pathlib import Path
 
+from fastapi import FastAPI
 import gradio as gr
 import requests
 from PIL import Image
+import uvicorn
+
+from studio_bridge import enqueue_action, router as studio_router, studio_context
 
 API_BASE = os.getenv("FOSTA_BASE_URL", "https://codex.fosta.app/v1").rstrip("/")
 MODELS = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
@@ -13,6 +19,12 @@ TEXT_EXTENSIONS = {
     ".txt", ".md", ".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".json",
     ".html", ".css", ".toml", ".yaml", ".yml", ".csv", ".ps1", ".sh",
 }
+SYSTEM_PROMPT = """You are a helpful assistant inside a chat app connected to Roblox Studio.
+You can inspect the supplied current Studio selection and place context. When the user asks you to create a Part or change selected Parts, respond with exactly one JSON object and no markdown:
+{"studio_action":{"action":"create_part","summary":"short explanation","parameters":{"name":"Part","size":[4,1,4],"position":[0,5,0],"color":"#4F8CFF","anchored":true,"material":"SmoothPlastic"}}}
+Or for selected Parts:
+{"studio_action":{"action":"modify_selected","summary":"short explanation","parameters":{"properties":{"Color":"#FF5533"}}}}
+Only use create_part and modify_selected. Allowed properties are Name, Position, Size, Color, Anchored, Transparency, Material. Never produce code or ask the plugin to run scripts. The Studio plugin always asks the user to approve or reject a proposed change. If Studio is offline, explain that it must be connected first. For all other requests, answer normally."""
 
 
 def get_file_path(item):
@@ -60,6 +72,17 @@ def extract_text(content):
     return ""
 
 
+def parse_studio_action(answer):
+    text = answer.strip()
+    if text.startswith("```json") and text.endswith("```"):
+        text = text[7:-3].strip()
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) and "studio_action" in payload else None
+
+
 def chat(message, history, model):
     key = os.getenv("FOSTA_API_KEY")
     if not key:
@@ -73,7 +96,10 @@ def chat(message, history, model):
     if not prompt and not image_urls:
         raise gr.Error("Hãy nhập tin nhắn hoặc đính kèm ảnh/tài liệu.")
 
-    api_input = []
+    api_input = [{
+        "role": "system",
+        "content": f"{SYSTEM_PROMPT}\n\nCurrent Studio state: {studio_context()}",
+    }]
     for turn in (history or [])[-20:]:
         if isinstance(turn, dict) and turn.get("role") in {"user", "assistant"}:
             text = extract_text(turn.get("content", ""))
@@ -102,6 +128,12 @@ def chat(message, history, model):
         for output in data.get("output", []) if output.get("type") == "message"
         for part in output.get("content", []) if isinstance(part, dict)
     )
+    action = parse_studio_action(answer)
+    if action:
+        queued, detail = enqueue_action(action)
+        if queued:
+            return f"Đã gửi đề xuất sang Roblox Studio: {detail}. Mở plugin và bấm Apply để thực hiện, hoặc Reject để bỏ qua."
+        return f"Mình chưa gửi được lệnh sang Studio: {detail}"
     return answer or "Model chưa trả về nội dung."
 
 
@@ -145,11 +177,22 @@ with gr.Blocks(title="Chat AI") as app:
             save_history=True,
         )
 
+server = FastAPI(title="Chat AI Roblox Bridge")
+server.include_router(studio_router)
+app.queue()
+chat_password = os.getenv("CHAT_PASSWORD", "")
+if os.getenv("PORT") and not chat_password:
+    raise RuntimeError("Set CHAT_PASSWORD in the Render environment before starting the service")
+chat_auth = (os.getenv("CHAT_USERNAME", "admin"), chat_password) if chat_password else None
+gr.mount_gradio_app(
+    server,
+    app,
+    path="/",
+    theme=gr.themes.Soft(primary_hue="violet", neutral_hue="slate"),
+    css=CSS,
+    auth=chat_auth,
+)
+
+
 if __name__ == "__main__":
-    app.queue().launch(
-        theme=gr.themes.Soft(primary_hue="violet", neutral_hue="slate"),
-        css=CSS,
-        server_name="0.0.0.0",
-        server_port=int(os.environ.get("PORT", "7860")),
-        inbrowser=False,
-    )
+    uvicorn.run(server, host="0.0.0.0", port=int(os.environ.get("PORT", "7860")))

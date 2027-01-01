@@ -1,0 +1,303 @@
+local HttpService = game:GetService("HttpService")
+local Selection = game:GetService("Selection")
+
+local toolbar = plugin:CreateToolbar("Chat AI")
+local toggleButton = toolbar:CreateButton("ChatBridge", "Connect Chat AI to Roblox Studio", "")
+toggleButton.ClickableWhenViewportHidden = true
+
+local widgetInfo = DockWidgetPluginGuiInfo.new(
+    Enum.InitialDockState.Float,
+    true,
+    false,
+    380,
+    520,
+    320,
+    420
+)
+local widget = plugin:CreateDockWidgetPluginGui("ChatAIStudioBridge", widgetInfo)
+widget.Title = "Chat AI Studio Bridge"
+
+local baseUrl = plugin:GetSetting("ChatAIStudioBridgeUrl") or "https://YOUR-APP.onrender.com"
+local token = ""
+local running = false
+local pendingCommand = nil
+
+local root = Instance.new("Frame")
+root.Size = UDim2.fromScale(1, 1)
+root.BackgroundColor3 = Color3.fromRGB(20, 25, 39)
+root.BorderSizePixel = 0
+root.Parent = widget
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 9)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = root
+
+local padding = Instance.new("UIPadding")
+padding.PaddingTop = UDim.new(0, 14)
+padding.PaddingBottom = UDim.new(0, 14)
+padding.PaddingLeft = UDim.new(0, 14)
+padding.PaddingRight = UDim.new(0, 14)
+padding.Parent = root
+
+local function addLabel(text, height)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, height or 28)
+    label.BackgroundTransparency = 1
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 14
+    label.TextColor3 = Color3.fromRGB(224, 230, 245)
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.TextWrapped = true
+    label.Text = text
+    label.Parent = root
+    return label
+end
+
+local function addInput(placeholder, initial)
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, 0, 0, 38)
+    box.BackgroundColor3 = Color3.fromRGB(35, 43, 62)
+    box.BorderSizePixel = 0
+    box.ClearTextOnFocus = false
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 13
+    box.TextColor3 = Color3.fromRGB(245, 247, 252)
+    box.PlaceholderColor3 = Color3.fromRGB(151, 162, 187)
+    box.PlaceholderText = placeholder
+    box.Text = initial or ""
+    box.TextXAlignment = Enum.TextXAlignment.Left
+    box.Parent = root
+    local innerPadding = Instance.new("UIPadding")
+    innerPadding.PaddingLeft = UDim.new(0, 10)
+    innerPadding.PaddingRight = UDim.new(0, 10)
+    innerPadding.Parent = box
+    return box
+end
+
+local function addButton(text, color)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, 0, 0, 38)
+    button.BackgroundColor3 = color
+    button.BorderSizePixel = 0
+    button.Font = Enum.Font.GothamSemibold
+    button.TextSize = 14
+    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.Text = text
+    button.Parent = root
+    return button
+end
+
+addLabel("Chat AI / Roblox Studio", 30).Font = Enum.Font.GothamBold
+addLabel("App URL")
+local urlInput = addInput("https://your-app.onrender.com", baseUrl)
+addLabel("Bridge token (lưu trong bộ nhớ plugin đến khi đóng Studio)")
+local tokenInput = addInput("Dán ROBLOX_BRIDGE_TOKEN", "")
+local connectButton = addButton("Connect", Color3.fromRGB(72, 111, 226))
+local statusLabel = addLabel("Chưa kết nối", 36)
+local selectionLabel = addLabel("Selection: 0 objects", 26)
+local commandLabel = addLabel("Chưa có proposal chờ duyệt.", 70)
+local applyButton = addButton("Apply proposal", Color3.fromRGB(39, 145, 105))
+local rejectButton = addButton("Reject proposal", Color3.fromRGB(165, 68, 79))
+applyButton.Visible = false
+rejectButton.Visible = false
+
+local function request(path, method, body)
+    local headers = { Authorization = "Bearer " .. token }
+    if body then
+        headers["Content-Type"] = "application/json"
+    end
+    local response = HttpService:RequestAsync({
+        Url = baseUrl .. path,
+        Method = method,
+        Headers = headers,
+        Body = body and HttpService:JSONEncode(body) or nil,
+    })
+    if not response.Success then
+        error("HTTP " .. tostring(response.StatusCode) .. ": " .. response.Body)
+    end
+    if response.Body == "" then
+        return {}
+    end
+    return HttpService:JSONDecode(response.Body)
+end
+
+local function colorHex(color)
+    return string.format("#%02X%02X%02X", math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5))
+end
+
+local function vectorArray(vector)
+    return { vector.X, vector.Y, vector.Z }
+end
+
+local function selectedObjects()
+    local result = {}
+    for _, instance in ipairs(Selection:Get()) do
+        if #result >= 25 then
+            break
+        end
+        local item = {
+            name = instance.Name,
+            class = instance.ClassName,
+            path = instance:GetFullName(),
+            properties = {},
+        }
+        if instance:IsA("BasePart") then
+            item.properties = {
+                Position = vectorArray(instance.Position),
+                Size = vectorArray(instance.Size),
+                Color = colorHex(instance.Color),
+                Anchored = instance.Anchored,
+                Material = instance.Material.Name,
+                Transparency = instance.Transparency,
+            }
+        end
+        table.insert(result, item)
+    end
+    return result
+end
+
+local function sendResult(command, resultStatus, message)
+    request("/studio/result", "POST", {
+        command_id = command.id,
+        status = resultStatus,
+        message = message,
+    })
+    pendingCommand = nil
+    applyButton.Visible = false
+    rejectButton.Visible = false
+    commandLabel.Text = message
+end
+
+local function toVector(value)
+    return Vector3.new(value[1], value[2], value[3])
+end
+
+local function toColor(value)
+    local hex = string.gsub(value, "#", "")
+    local number = tonumber(hex, 16)
+    return Color3.fromRGB(bit32.rshift(number, 16), bit32.band(bit32.rshift(number, 8), 255), bit32.band(number, 255))
+end
+
+local function applyCommand(command)
+    local params = command.parameters
+    if command.action == "create_part" then
+        local part = Instance.new("Part")
+        part.Name = params.name
+        part.Size = toVector(params.size)
+        part.Position = toVector(params.position)
+        part.Color = toColor(params.color)
+        part.Anchored = params.anchored
+        part.Material = Enum.Material[params.material] or Enum.Material.SmoothPlastic
+        part.Parent = workspace
+        Selection:Set({ part })
+        return "Created " .. part.Name
+    end
+
+    if command.action == "modify_selected" then
+        local properties = params.properties
+        local changed = 0
+        for _, instance in ipairs(Selection:Get()) do
+            if instance:IsA("BasePart") then
+                for property, value in pairs(properties) do
+                    if property == "Position" or property == "Size" then
+                        instance[property] = toVector(value)
+                    elseif property == "Color" then
+                        instance.Color = toColor(value)
+                    elseif property == "Material" then
+                        instance.Material = Enum.Material[value]
+                    else
+                        instance[property] = value
+                    end
+                end
+                changed += 1
+            end
+        end
+        if changed == 0 then
+            error("Select at least one BasePart before applying this change")
+        end
+        return "Updated " .. tostring(changed) .. " selected Part(s)"
+    end
+    error("Unsupported action")
+end
+
+applyButton.MouseButton1Click:Connect(function()
+    if not pendingCommand then
+        return
+    end
+    local command = pendingCommand
+    local ok, message = pcall(applyCommand, command)
+    local resultStatus = ok and "applied" or "error"
+    pcall(sendResult, command, resultStatus, tostring(message))
+    if not ok then
+        statusLabel.Text = "Lỗi khi áp dụng: " .. tostring(message)
+    else
+        statusLabel.Text = "Đã áp dụng proposal."
+    end
+end)
+
+rejectButton.MouseButton1Click:Connect(function()
+    if pendingCommand then
+        local command = pendingCommand
+        local ok, message = pcall(sendResult, command, "rejected", "Rejected in Studio")
+        statusLabel.Text = ok and "Đã từ chối proposal." or tostring(message)
+    end
+end)
+
+connectButton.MouseButton1Click:Connect(function()
+    if running then
+        running = false
+        token = ""
+        pendingCommand = nil
+        applyButton.Visible = false
+        rejectButton.Visible = false
+        connectButton.Text = "Connect"
+        statusLabel.Text = "Đã ngắt kết nối."
+        return
+    end
+    baseUrl = string.gsub(urlInput.Text, "/+$", "")
+    token = tokenInput.Text
+    if not string.match(baseUrl, "^https://") or token == "" then
+        statusLabel.Text = "Nhập app URL HTTPS và bridge token trước."
+        token = ""
+        return
+    end
+    plugin:SetSetting("ChatAIStudioBridgeUrl", baseUrl)
+    tokenInput.Text = ""
+    running = true
+    connectButton.Text = "Disconnect"
+    statusLabel.Text = "Đang kết nối..."
+
+    task.spawn(function()
+        while running do
+            local ok, err = pcall(function()
+                local selection = selectedObjects()
+                selectionLabel.Text = "Selection: " .. tostring(#selection) .. " objects"
+                request("/studio/heartbeat", "POST", {
+                    place_name = game.Name,
+                    selection = selection,
+                })
+                local response = request("/studio/poll", "GET")
+                statusLabel.Text = "Đã kết nối với Chat AI."
+                local command = response.command
+                if command and (not pendingCommand or pendingCommand.id ~= command.id) then
+                    pendingCommand = command
+                    local summary = command.summary ~= "" and command.summary or command.action
+                    commandLabel.Text = summary .. "\n" .. HttpService:JSONEncode(command.parameters)
+                    applyButton.Visible = true
+                    rejectButton.Visible = true
+                elseif not command and not pendingCommand then
+                    commandLabel.Text = "Chưa có proposal chờ duyệt."
+                end
+            end)
+            if not ok then
+                statusLabel.Text = "Bridge lỗi: " .. tostring(err)
+            end
+            task.wait(8)
+        end
+    end)
+end)
+
+toggleButton.Click:Connect(function()
+    widget.Enabled = not widget.Enabled
+end)

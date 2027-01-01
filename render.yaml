@@ -9,3 +9,9 @@
         sync: false
       - key: FOSTA_BASE_URL
         value: https://codex.fosta.app/v1
+      - key: CHAT_USERNAME
+        value: admin
+      - key: CHAT_PASSWORD
+        sync: false
+      - key: ROBLOX_BRIDGE_TOKEN
+        sync: false
