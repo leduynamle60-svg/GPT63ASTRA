@@ -13,7 +13,14 @@ router = APIRouter()
 _lock = threading.Lock()
 _pending: dict[str, Any] | None = None
 _studio: dict[str, Any] = {"last_seen": 0, "place_name": "", "selection": [], "last_result": None}
-_ALLOWED_MATERIALS = {"Plastic", "SmoothPlastic", "Wood", "Metal", "Neon", "Concrete", "Glass", "Rubber"}
+_ALLOWED_MATERIALS = {
+    "Plastic", "SmoothPlastic", "Neon", "Wood", "WoodPlanks", "Marble", "Basalt", "Slate",
+    "CrackedLava", "Concrete", "Limestone", "Granite", "Pavement", "Brick", "Pebble",
+    "Cobblestone", "Rock", "Sandstone", "CorrodedMetal", "DiamondPlate", "Foil", "Metal",
+    "Grass", "LeafyGrass", "Sand", "Fabric", "Snow", "Mud", "Ground", "Asphalt", "Salt",
+    "Ice", "Glacier", "Glass", "ForceField", "Cardboard", "Carpet", "CeramicTiles",
+    "ClayRoofTiles", "RoofShingles", "Leather", "Plaster", "Rubber",
+}
 _ALLOWED_PROPERTIES = {"Name", "Position", "Size", "Color", "Anchored", "Transparency", "Material"}
 _ALLOWED_ROOTS = {"Workspace", "ServerStorage", "ReplicatedStorage", "StarterGui", "StarterPack", "StarterPlayer"}
 _ALLOWED_CLASSES = {
