@@ -194,6 +194,28 @@ local function toColor(value)
     return Color3.fromRGB(bit32.rshift(number, 16), bit32.band(bit32.rshift(number, 8), 255), bit32.band(number, 255))
 end
 
+local function focusInstance(instance)
+    local camera = workspace.CurrentCamera
+    if not camera or not instance then
+        return false
+    end
+    if instance:IsA("Model") then
+        local boundsCFrame, boundsSize = instance:GetBoundingBox()
+        camera:ZoomToExtents(boundsCFrame, boundsSize)
+        return true
+    end
+    if instance:IsA("BasePart") then
+        camera:ZoomToExtents(instance.CFrame, instance.Size)
+        return true
+    end
+    local part = instance:FindFirstChildWhichIsA("BasePart", true)
+    if part then
+        camera:ZoomToExtents(part.CFrame, part.Size)
+        return true
+    end
+    return false
+end
+
 local function applyCommand(command)
     local params = command.parameters
     if command.action == "create_part" then
@@ -206,6 +228,7 @@ local function applyCommand(command)
         part.Material = Enum.Material[params.material] or Enum.Material.SmoothPlastic
         part.Parent = workspace
         Selection:Set({ part })
+        focusInstance(part)
         return "Created " .. part.Name
     end
 
@@ -335,7 +358,9 @@ local function applyCommand(command)
             for _, definition in ipairs(objects) do
                 local instance = instances[definition.id]
                 if roots[definition.parent] then
-                    table.insert(rootInstances, instance)
+                    if definition.parent == "Workspace" then
+                        table.insert(rootInstances, instance)
+                    end
                 else
                     instance.Parent = instances[definition.parent]
                 end
@@ -374,6 +399,7 @@ local function applyCommand(command)
 
         if #rootInstances > 0 then
             Selection:Set(rootInstances)
+            focusInstance(rootInstances[1])
         end
         return "Created " .. tostring(#objects) .. " Studio objects"
     end
