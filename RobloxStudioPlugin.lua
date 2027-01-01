@@ -1,6 +1,7 @@
 local HttpService = game:GetService("HttpService")
 local Selection = game:GetService("Selection")
 local ScriptEditorService = game:GetService("ScriptEditorService")
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
 
 local toolbar = plugin:CreateToolbar("Chat AI")
 local toggleButton = toolbar:CreateButton("ChatBridge", "Connect Chat AI to Roblox Studio", "")
@@ -22,6 +23,10 @@ local baseUrl = plugin:GetSetting("ChatAIStudioBridgeUrl") or "https://YOUR-APP.
 local token = ""
 local running = false
 local pendingCommand = nil
+local LAST_COMMAND_ID = "ChatAIStudioLastCommandId"
+local PROCESSING_COMMAND_ID = "ChatAIStudioProcessingCommandId"
+local LAST_RESULT_STATUS = "ChatAIStudioLastResultStatus"
+local LAST_RESULT_MESSAGE = "ChatAIStudioLastResultMessage"
 
 local root = Instance.new("Frame")
 root.Size = UDim2.fromScale(1, 1)
@@ -97,6 +102,7 @@ local tokenInput = addInput("Dán ROBLOX_BRIDGE_TOKEN", "")
 local connectButton = addButton("Connect", Color3.fromRGB(72, 111, 226))
 local statusLabel = addLabel("Chưa kết nối", 36)
 local selectionLabel = addLabel("Selection: 0 objects", 26)
+addLabel("Tác vụ hợp lệ sẽ tự áp dụng. Script draft vẫn luôn bị tắt.", 36)
 local commandLabel = Instance.new("TextBox")
 commandLabel.Size = UDim2.new(1, 0, 0, 150)
 commandLabel.BackgroundColor3 = Color3.fromRGB(27, 34, 51)
@@ -110,12 +116,8 @@ commandLabel.TextYAlignment = Enum.TextYAlignment.Top
 commandLabel.TextWrapped = true
 commandLabel.MultiLine = true
 commandLabel.TextEditable = false
-commandLabel.Text = "Chưa có proposal chờ duyệt."
+commandLabel.Text = "Chưa nhận lệnh nào."
 commandLabel.Parent = root
-local applyButton = addButton("Apply proposal", Color3.fromRGB(39, 145, 105))
-local rejectButton = addButton("Reject proposal", Color3.fromRGB(165, 68, 79))
-applyButton.Visible = false
-rejectButton.Visible = false
 
 local function request(path, method, body)
     local headers = { Authorization = "Bearer " .. token }
@@ -179,8 +181,6 @@ local function sendResult(command, resultStatus, message)
         message = message,
     })
     pendingCommand = nil
-    applyButton.Visible = false
-    rejectButton.Visible = false
     commandLabel.Text = message
 end
 
@@ -380,36 +380,79 @@ local function applyCommand(command)
     error("Unsupported action")
 end
 
-applyButton.MouseButton1Click:Connect(function()
-    if not pendingCommand then
+local function reportCommandResult(command, resultStatus, message)
+    local ok, err = pcall(sendResult, command, resultStatus, message)
+    if not ok then
+        pendingCommand = command
+        statusLabel.Text = "Đã xử lý lệnh; đang thử gửi trạng thái lại."
+        commandLabel.Text = "Không chạy lại để tránh tạo trùng. Bridge báo lỗi: " .. tostring(err)
+        return false
+    end
+    statusLabel.Text = resultStatus == "applied" and "Đã tự áp dụng lệnh." or "Lệnh lỗi; xem thông báo bên dưới."
+    return true
+end
+
+local function handleCommand(command)
+    if pendingCommand and pendingCommand.id == command.id then
+        reportCommandResult(
+            command,
+            plugin:GetSetting(LAST_RESULT_STATUS) or "error",
+            plugin:GetSetting(LAST_RESULT_MESSAGE) or "Đang thử gửi kết quả lại."
+        )
         return
     end
-    local command = pendingCommand
+
+    local lastCommandId = plugin:GetSetting(LAST_COMMAND_ID)
+    if lastCommandId == command.id then
+        reportCommandResult(
+            command,
+            plugin:GetSetting(LAST_RESULT_STATUS) or "applied",
+            plugin:GetSetting(LAST_RESULT_MESSAGE) or "Đã xử lý trước đó; chỉ gửi lại xác nhận."
+        )
+        return
+    end
+
+    if plugin:GetSetting(PROCESSING_COMMAND_ID) == command.id then
+        local message = "Plugin bị ngắt giữa lúc dựng. Hãy kiểm tra Workspace trước khi gửi lại lệnh."
+        plugin:SetSetting(LAST_COMMAND_ID, command.id)
+        plugin:SetSetting(LAST_RESULT_STATUS, "error")
+        plugin:SetSetting(LAST_RESULT_MESSAGE, message)
+        plugin:SetSetting(PROCESSING_COMMAND_ID, nil)
+        reportCommandResult(command, "error", message)
+        return
+    end
+
+    pendingCommand = command
+    local summary = command.summary ~= "" and command.summary or command.action
+    commandLabel.Text = "Đang tự áp dụng: " .. summary .. "\n\n" .. HttpService:JSONEncode(command.parameters)
+    statusLabel.Text = "Đang dựng trong Roblox Studio..."
+    plugin:SetSetting(PROCESSING_COMMAND_ID, command.id)
+    pcall(function()
+        ChangeHistoryService:SetWaypoint("Before Chat AI action")
+    end)
     local ok, message = pcall(applyCommand, command)
     local resultStatus = ok and "applied" or "error"
-    pcall(sendResult, command, resultStatus, tostring(message))
+    message = tostring(message)
+    if ok then
+        pcall(function()
+            ChangeHistoryService:SetWaypoint("After Chat AI action")
+        end)
+    end
+    plugin:SetSetting(LAST_COMMAND_ID, command.id)
+    plugin:SetSetting(LAST_RESULT_STATUS, resultStatus)
+    plugin:SetSetting(LAST_RESULT_MESSAGE, string.sub(message, 1, 500))
+    plugin:SetSetting(PROCESSING_COMMAND_ID, nil)
     if not ok then
-        statusLabel.Text = "Lỗi khi áp dụng: " .. tostring(message)
-    else
-        statusLabel.Text = "Đã áp dụng proposal."
+        statusLabel.Text = "Lỗi khi tự áp dụng."
     end
-end)
-
-rejectButton.MouseButton1Click:Connect(function()
-    if pendingCommand then
-        local command = pendingCommand
-        local ok, message = pcall(sendResult, command, "rejected", "Rejected in Studio")
-        statusLabel.Text = ok and "Đã từ chối proposal." or tostring(message)
-    end
-end)
+    reportCommandResult(command, resultStatus, message)
+end
 
 connectButton.MouseButton1Click:Connect(function()
     if running then
         running = false
         token = ""
         pendingCommand = nil
-        applyButton.Visible = false
-        rejectButton.Visible = false
         connectButton.Text = "Connect"
         statusLabel.Text = "Đã ngắt kết nối."
         return
@@ -439,14 +482,10 @@ connectButton.MouseButton1Click:Connect(function()
                 local response = request("/studio/poll", "GET")
                 statusLabel.Text = "Đã kết nối với Chat AI."
                 local command = response.command
-                if command and (not pendingCommand or pendingCommand.id ~= command.id) then
-                    pendingCommand = command
-                    local summary = command.summary ~= "" and command.summary or command.action
-                    commandLabel.Text = summary .. "\n\n" .. HttpService:JSONEncode(command.parameters)
-                    applyButton.Visible = true
-                    rejectButton.Visible = true
+                if command then
+                    handleCommand(command)
                 elseif not command and not pendingCommand then
-                    commandLabel.Text = "Chưa có proposal chờ duyệt."
+                    commandLabel.Text = "Chưa nhận lệnh nào."
                 end
             end)
             if not ok then

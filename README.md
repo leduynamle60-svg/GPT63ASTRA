@@ -1,6 +1,6 @@
 # Chat AI + Roblox Studio Bridge
 
-Ứng dụng chat AI có thể đọc selection trong Roblox Studio và đề xuất dựng nhiều object cùng lúc. Plugin hiển thị kế hoạch, chờ ông bấm **Apply** hoặc **Reject**. Các loại hỗ trợ gồm Model, Part, VehicleSeat, Attachment, constraint, GUI cơ bản, SpecialMesh dùng asset có sẵn và animation draft. Mỗi lần dựng tối đa 80 object.
+Ứng dụng chat AI có thể đọc selection trong Roblox Studio và dựng nhiều object cùng lúc. Sau khi bridge xác thực lệnh, plugin tự áp dụng; không còn bước bấm **Apply/Reject**. Có thể dùng **Ctrl+Z** trong Studio để undo thao tác vừa dựng. Các loại hỗ trợ gồm Model, Part, VehicleSeat, Attachment, constraint, GUI cơ bản, SpecialMesh dùng asset có sẵn và animation draft. Mỗi lần dựng tối đa 80 object.
 
 Script/LocalScript do AI tạo được đặt trong `ServerStorage`, để `Enabled = false` và mở trong Script Editor cho ông xem. Plugin không tự bật hoặc chạy script. Hãy tự kiểm tra code trước khi chuyển nó sang service đang chạy. Keyframe animation chỉ là bản nháp; publish animation và chạy thử trên rig vẫn cần thao tác trong Studio. Xe có thể cần tune constraint và script điều khiển trước khi lái được.
 
@@ -70,7 +70,7 @@ Lịch sử Gradio cũ chỉ lưu trong browser và dữ liệu SQLite cũ khôn
 2. Lấy URL service Render, dạng `https://ten-app.onrender.com`.
 3. Trong Studio mở **Plugins → Chat AI → ChatBridge**. Nhập URL HTTPS và đúng giá trị `ROBLOX_BRIDGE_TOKEN` từ Render, rồi bấm **Connect**.
 4. Đăng nhập web chat bằng username/mật khẩu đã cấu hình. Nhờ AI dựng scene, xe mẫu, GUI hoặc animation draft.
-5. Xem kế hoạch trong plugin, bấm **Apply proposal** để tạo object hoặc **Reject proposal** để bỏ.
+5. Khi chat báo đã gửi lệnh, plugin sẽ tự dựng sau vài giây. Xem kết quả/trạng thái trong cửa sổ plugin. Có thể dùng **Ctrl+Z** ngay trong Studio để undo.
 
 Plugin gửi tên, đường dẫn và một số property của selection lên chat khi đang kết nối. Chỉ plugin có bridge token đúng mới gọi được bridge. Ngắt kết nối khi không dùng.
 

@@ -35,7 +35,7 @@ For changing selected Parts, you may instead respond with:
 {"studio_action":{"action":"create_part","summary":"short explanation","parameters":{"name":"Part","size":[4,1,4],"position":[0,5,0],"color":"#4F8CFF","anchored":true,"material":"SmoothPlastic"}}}
 Or modify selected Parts:
 {"studio_action":{"action":"modify_selected","summary":"short explanation","parameters":{"properties":{"Color":"#FF5533"}}}}
-Only use build_scene, create_part, and modify_selected. A proposal is not sent until this exact JSON is parsed and accepted by the bridge. Never claim that an object was created, a proposal was sent, or ask the user to click Apply/Approve unless you returned the required JSON action. If you cannot return a valid action JSON, explicitly say that nothing has been sent to Studio. The Studio plugin always asks the user to approve or reject a real queued proposal. If Studio is offline, explain that it must be connected first. For all other requests, answer normally."""
+Only use build_scene, create_part, and modify_selected. An action is sent only after this exact JSON is parsed and accepted by the bridge. The plugin automatically applies validated actions; do not ask the user to click Apply or Approve. Never claim an action was sent unless you returned valid action JSON. If you cannot return valid JSON, explicitly say nothing was sent. Scripts remain disabled drafts. If Studio is offline, explain that it must be connected first. For all other requests, answer normally."""
 
 STUDIO_BUILD_REQUEST = re.compile(
     r"(tạo|dựng|xây|làm|create|build|make|add|insert|sửa|chỉnh|modify|edit)"
@@ -87,13 +87,24 @@ def read_attachments(files):
 
 def parse_studio_action(answer):
     text = answer.strip()
-    if text.startswith("```json") and text.endswith("```"):
-        text = text[7:-3].strip()
-    try:
-        payload = json.loads(text)
-    except ValueError:
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE)
+    if fenced:
+        text = fenced.group(1).strip()
+    marker = text.find('"studio_action"')
+    if marker < 0:
         return None
-    return payload if isinstance(payload, dict) and "studio_action" in payload else None
+    decoder = json.JSONDecoder()
+    start = text.rfind("{", 0, marker)
+    while start >= 0:
+        try:
+            payload, _ = decoder.raw_decode(text, start)
+        except ValueError:
+            start = text.rfind("{", 0, start)
+            continue
+        if isinstance(payload, dict) and "studio_action" in payload:
+            return payload
+        start = text.rfind("{", 0, start)
+    return None
 
 
 def get_owner(request):
@@ -200,13 +211,12 @@ def ask_model(prompt, history, model, image_urls):
     if action:
         queued, detail = enqueue_action(action)
         if queued:
-            return f"Đã gửi đề xuất sang Roblox Studio: {detail}. Mở plugin và bấm Apply để thực hiện, hoặc Reject để bỏ qua."
+            return f"Đã gửi lệnh sang Roblox Studio: {detail}. Plugin sẽ tự áp dụng sau vài giây; script draft vẫn bị tắt để ông kiểm tra."
         return f"Mình chưa gửi được lệnh sang Studio: {detail}"
     if FALSE_STUDIO_CLAIM.search(answer) or STUDIO_BUILD_REQUEST.search(prompt):
         return (
             "Chưa có lệnh nào được gửi sang Roblox Studio. Model chưa trả về proposal dạng dữ liệu mà plugin hiểu được, "
-            "nên hiện tại plugin sẽ không có gì để Apply. Hãy thử gửi lại yêu cầu tạo object; chỉ khi chat báo đã gửi đề xuất "
-            "và plugin hiện proposal thì mới bấm Apply."
+            "nên plugin sẽ không có gì để tự áp dụng. Hãy gửi lại yêu cầu sau khi plugin kết nối."
         )
     return answer or "Model chưa trả về nội dung."
 
@@ -232,7 +242,15 @@ def submit_message(message, conversation_id, model, request: gr.Request):
         raise gr.Error("Hãy nhập tin nhắn hoặc đính kèm ảnh/tài liệu.")
 
     history = load_messages(owner, conversation_id)
-    answer = ask_model(context_text, history, model, image_urls)
+    direct_action = parse_studio_action(context_text)
+    if direct_action:
+        queued, detail = enqueue_action(direct_action)
+        if queued:
+            answer = f"Đã gửi lệnh sang Roblox Studio: {detail}. Plugin sẽ tự dựng sau vài giây. Script nếu có vẫn bị tắt để ông kiểm tra."
+        else:
+            answer = f"Chưa gửi được lệnh sang Studio: {detail}"
+    else:
+        answer = ask_model(context_text, history, model, image_urls)
     save_exchange(owner, conversation_id, model, display_text, context_text, image_urls, answer)
     updated_history = load_messages(owner, conversation_id)
     return (
