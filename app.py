@@ -35,7 +35,18 @@ For changing selected Parts, you may instead respond with:
 {"studio_action":{"action":"create_part","summary":"short explanation","parameters":{"name":"Part","size":[4,1,4],"position":[0,5,0],"color":"#4F8CFF","anchored":true,"material":"SmoothPlastic"}}}
 Or modify selected Parts:
 {"studio_action":{"action":"modify_selected","summary":"short explanation","parameters":{"properties":{"Color":"#FF5533"}}}}
-Only use build_scene, create_part, and modify_selected. The Studio plugin always asks the user to approve or reject a proposal. If Studio is offline, explain that it must be connected first. For all other requests, answer normally."""
+Only use build_scene, create_part, and modify_selected. A proposal is not sent until this exact JSON is parsed and accepted by the bridge. Never claim that an object was created, a proposal was sent, or ask the user to click Apply/Approve unless you returned the required JSON action. If you cannot return a valid action JSON, explicitly say that nothing has been sent to Studio. The Studio plugin always asks the user to approve or reject a real queued proposal. If Studio is offline, explain that it must be connected first. For all other requests, answer normally."""
+
+STUDIO_BUILD_REQUEST = re.compile(
+    r"(tạo|dựng|xây|làm|create|build|make|add|insert|sửa|chỉnh|modify|edit)"
+    r"[\s\S]{0,100}(roblox|studio|part|model|xe|car|gui|giao diện|ghế|bánh|constraint|script|animation|hoạt ảnh|vật thể)",
+    re.IGNORECASE,
+)
+FALSE_STUDIO_CLAIM = re.compile(
+    r"(đã|vừa|mới)\s+(gửi|đẩy|đưa|tạo|dựng)[\s\S]{0,80}(studio|roblox|proposal|đề xuất)"
+    r"|bấm\s+(approve|apply|chấp nhận)",
+    re.IGNORECASE,
+)
 
 def get_file_path(item):
     if isinstance(item, str):
@@ -191,6 +202,12 @@ def ask_model(prompt, history, model, image_urls):
         if queued:
             return f"Đã gửi đề xuất sang Roblox Studio: {detail}. Mở plugin và bấm Apply để thực hiện, hoặc Reject để bỏ qua."
         return f"Mình chưa gửi được lệnh sang Studio: {detail}"
+    if FALSE_STUDIO_CLAIM.search(answer) or STUDIO_BUILD_REQUEST.search(prompt):
+        return (
+            "Chưa có lệnh nào được gửi sang Roblox Studio. Model chưa trả về proposal dạng dữ liệu mà plugin hiểu được, "
+            "nên hiện tại plugin sẽ không có gì để Apply. Hãy thử gửi lại yêu cầu tạo object; chỉ khi chat báo đã gửi đề xuất "
+            "và plugin hiện proposal thì mới bấm Apply."
+        )
     return answer or "Model chưa trả về nội dung."
 
 
