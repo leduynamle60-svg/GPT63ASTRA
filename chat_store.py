@@ -7,9 +7,9 @@ import requests
 
 def _credentials() -> tuple[str, str]:
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
-    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    key = os.getenv("SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
-        raise RuntimeError("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the Render environment")
+        raise RuntimeError("Set SUPABASE_URL and SUPABASE_SECRET_KEY in the Render environment")
     return url, key
 
 
@@ -17,9 +17,10 @@ def _request(method: str, table: str, params=None, payload=None, prefer: str | N
     url, key = _credentials()
     headers = {
         "apikey": key,
-        "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
     }
+    if not key.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {key}"
     if prefer:
         headers["Prefer"] = prefer
     try:

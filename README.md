@@ -12,7 +12,7 @@ Deploy repo này thành Web Service trên Render, dùng `render.yaml`. Trong Ren
 - `CHAT_PASSWORD`: mật khẩu đăng nhập web chat.
 - `ROBLOX_BRIDGE_TOKEN`: chuỗi bí mật dùng chung với plugin Studio.
 - `SUPABASE_URL`: URL project Supabase.
-- `SUPABASE_SERVICE_ROLE_KEY`: service role key của Supabase, chỉ dùng ở backend.
+- `SUPABASE_SECRET_KEY`: Secret key Supabase bắt đầu bằng `sb_secret_`; chỉ dùng ở backend.
 
 Username mặc định là `admin`; `FOSTA_BASE_URL` đã khai báo trong `render.yaml`. Sau khi thêm hoặc sửa biến môi trường, deploy lại service.
 
@@ -54,12 +54,13 @@ alter table public.conversations enable row level security;
 alter table public.messages enable row level security;
 ```
 
-`conversations` lưu danh sách chat; `messages` lưu nội dung, context và ảnh đã thu nhỏ. Khi SQL chạy xong, mở Supabase **Project Settings → API**:
+`conversations` lưu danh sách chat; `messages` lưu nội dung, context và ảnh đã thu nhỏ. Khi SQL chạy xong, lấy URL/key như sau:
 
-- Copy **Project URL** vào Render biến `SUPABASE_URL`.
-- Copy key **service_role** vào Render biến `SUPABASE_SERVICE_ROLE_KEY`.
+- Lấy **Project URL** trong nút **Connect** của project rồi điền vào Render `SUPABASE_URL`.
+- Mở **Settings → API Keys**, copy **Secret key** (bắt đầu bằng `sb_secret_`) vào Render `SUPABASE_SECRET_KEY`.
+- Không dùng **Publishable key** cho `SUPABASE_SECRET_KEY`. Nếu project chỉ có key legacy `service_role`, code vẫn nhận qua biến `SUPABASE_SERVICE_ROLE_KEY`.
 
-App gọi Supabase từ server bằng service role key; key này không gửi xuống trình duyệt. Key có quyền cao và vượt qua RLS, nên chỉ dán trực tiếp vào Render Environment, tuyệt đối không gửi vào chat hoặc commit lên GitHub. Sau đó deploy lại Render. Các cuộc chat mới sẽ được lưu theo username và còn nguyên khi đóng trình duyệt hoặc deploy code mới.
+App gọi Supabase từ server bằng Secret key; key này không gửi xuống trình duyệt. Key có quyền cao và vượt qua RLS, nên chỉ dán trực tiếp vào Render Environment, tuyệt đối không gửi vào chat hoặc commit lên GitHub. Sau đó deploy lại Render. Các cuộc chat mới sẽ được lưu theo username và còn nguyên khi đóng trình duyệt hoặc deploy code mới.
 
 Lịch sử Gradio cũ chỉ lưu trong browser và dữ liệu SQLite cũ không tự nhập sang Supabase. Từ bản này trở đi, nội dung chat và ảnh mới sẽ lưu server-side rồi được đưa lại vào context của model.
 
@@ -75,4 +76,4 @@ Plugin gửi tên, đường dẫn và một số property của selection lên 
 
 ## Chạy trên máy
 
-Cài các package trong `requirements.txt`, đặt `FOSTA_API_KEY`, `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY`, rồi chạy `python app.py`. Mở `http://127.0.0.1:7860`. Nếu thử Roblox Studio local, cần đặt thêm `ROBLOX_BRIDGE_TOKEN`. Khi không có `PORT`, đăng nhập web có thể không bật.
+Cài các package trong `requirements.txt`, đặt `FOSTA_API_KEY`, `SUPABASE_URL` và `SUPABASE_SECRET_KEY`, rồi chạy `python app.py`. Mở `http://127.0.0.1:7860`. Nếu thử Roblox Studio local, cần đặt thêm `ROBLOX_BRIDGE_TOKEN`. Khi không có `PORT`, đăng nhập web có thể không bật.
