@@ -14,6 +14,12 @@ Deploy this repository as a Render Web Service using `render.yaml`. Set these se
 
 `CHAT_USERNAME` defaults to `admin`; `FOSTA_BASE_URL` is already set in `render.yaml`. The service refuses to start on Render if `CHAT_PASSWORD` is missing. Redeploy after saving environment changes.
 
+## Persistent chat history
+
+Conversations are stored in SQLite and scoped to the authenticated username. Locally, the database defaults to `du_lieu/chat_history.sqlite3`. To keep it across Render deploys/restarts, attach a persistent disk to the web service with mount path `/var/data`, then set `CHAT_DB_PATH` to `/var/data/chat_history.sqlite3` in the service environment and redeploy. Render persistent disks may require a paid service plan. Without a mounted persistent disk, Render's local filesystem is ephemeral and history can disappear when the instance is replaced.
+
+The old browser-only Gradio chat history is not automatically imported; conversations started with the new sidebar are stored server-side. User text and scaled image attachments are stored with each conversation so later turns can reuse them as context.
+
 ## Install the Studio plugin
 
 1. Copy the latest `RobloxStudioPlugin.lua` from this repository into Roblox Studio's local `Plugins` folder. On Windows this is usually `%LOCALAPPDATA%\Roblox\Plugins`. Replace any older copy, ensure the filename ends in `.lua` (not `.lua.txt`), then restart Studio.
