@@ -1,0 +1,11 @@
+﻿services:
+  - type: web
+    name: chat-ai
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    envVars:
+      - key: FOSTA_API_KEY
+        sync: false
+      - key: FOSTA_BASE_URL
+        value: https://codex.fosta.app/v1

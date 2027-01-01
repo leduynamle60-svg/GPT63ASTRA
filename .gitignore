@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets and local state
+.env
+.env.*
+!.env.example
+du_lieu/
+.gradio/
+
+# Uploaded/generated media (not needed by the chat app)
+*.mp3
+*.wav
+*.m4a
+*.flac
+*.mp4
+*.mov
+*.webm
+*.mkv
