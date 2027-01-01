@@ -14,7 +14,6 @@ import uvicorn
 from chat_store import (
     conversation_exists,
     create_conversation,
-    initialize_store,
     list_conversations,
     load_messages,
     save_exchange,
@@ -37,9 +36,6 @@ For changing selected Parts, you may instead respond with:
 Or modify selected Parts:
 {"studio_action":{"action":"modify_selected","summary":"short explanation","parameters":{"properties":{"Color":"#FF5533"}}}}
 Only use build_scene, create_part, and modify_selected. The Studio plugin always asks the user to approve or reject a proposal. If Studio is offline, explain that it must be connected first. For all other requests, answer normally."""
-
-initialize_store()
-
 
 def get_file_path(item):
     if isinstance(item, str):

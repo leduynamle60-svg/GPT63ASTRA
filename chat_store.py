@@ -1,116 +1,118 @@
-import json
 import os
-import sqlite3
-from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from uuid import uuid4
 
-
-DEFAULT_DB_PATH = Path(__file__).resolve().parent / "du_lieu" / "chat_history.sqlite3"
-
-
-def _connect() -> sqlite3.Connection:
-    path = Path(os.getenv("CHAT_DB_PATH", str(DEFAULT_DB_PATH))).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path, timeout=30)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA busy_timeout = 30000")
-    return connection
+import requests
 
 
-@contextmanager
-def _connection():
-    connection = _connect()
+def _credentials() -> tuple[str, str]:
+    url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not url or not key:
+        raise RuntimeError("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the Render environment")
+    return url, key
+
+
+def _request(method: str, table: str, params=None, payload=None, prefer: str | None = None):
+    url, key = _credentials()
+    headers = {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+    if prefer:
+        headers["Prefer"] = prefer
     try:
-        with connection:
-            yield connection
-    finally:
-        connection.close()
+        response = requests.request(
+            method,
+            f"{url}/rest/v1/{table}",
+            headers=headers,
+            params=params,
+            json=payload,
+            timeout=30,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Could not reach Supabase: {exc}") from exc
+    if not response.ok:
+        raise RuntimeError(f"Supabase {table} request failed ({response.status_code}): {response.text[:400]}")
+    if not response.content:
+        return []
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise RuntimeError(f"Supabase {table} returned invalid JSON") from exc
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def initialize_store() -> None:
-    with _connection() as connection:
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS conversations (
-                id TEXT PRIMARY KEY,
-                owner TEXT NOT NULL,
-                title TEXT NOT NULL,
-                model TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS conversations_owner_updated
-                ON conversations(owner, updated_at DESC);
-            CREATE TABLE IF NOT EXISTS messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-                role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
-                display_text TEXT NOT NULL,
-                context_text TEXT NOT NULL,
-                image_urls TEXT NOT NULL DEFAULT '[]',
-                created_at TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS messages_conversation_id
-                ON messages(conversation_id, id);
-            """
-        )
-
-
 def create_conversation(owner: str, model: str) -> str:
     conversation_id = str(uuid4())
     now = _now()
-    with _connection() as connection:
-        connection.execute(
-            "INSERT INTO conversations (id, owner, title, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (conversation_id, owner, "New chat", model, now, now),
-        )
+    _request(
+        "POST",
+        "conversations",
+        payload={
+            "id": conversation_id,
+            "owner": owner,
+            "title": "New chat",
+            "model": model,
+            "created_at": now,
+            "updated_at": now,
+        },
+        prefer="return=minimal",
+    )
     return conversation_id
 
 
 def list_conversations(owner: str) -> list[dict[str, str]]:
-    with _connection() as connection:
-        rows = connection.execute(
-            "SELECT id, title, model, updated_at FROM conversations WHERE owner = ? ORDER BY updated_at DESC",
-            (owner,),
-        ).fetchall()
-    return [dict(row) for row in rows]
+    rows = _request(
+        "GET",
+        "conversations",
+        params={
+            "select": "id,title,model,updated_at",
+            "owner": f"eq.{owner}",
+            "order": "updated_at.desc",
+            "limit": "100",
+        },
+    )
+    return rows
 
 
 def conversation_exists(owner: str, conversation_id: str) -> bool:
-    with _connection() as connection:
-        row = connection.execute(
-            "SELECT 1 FROM conversations WHERE id = ? AND owner = ?",
-            (conversation_id, owner),
-        ).fetchone()
-    return row is not None
+    rows = _request(
+        "GET",
+        "conversations",
+        params={
+            "select": "id",
+            "id": f"eq.{conversation_id}",
+            "owner": f"eq.{owner}",
+            "limit": "1",
+        },
+    )
+    return bool(rows)
 
 
 def load_messages(owner: str, conversation_id: str) -> list[dict[str, object]]:
-    with _connection() as connection:
-        owner_row = connection.execute(
-            "SELECT 1 FROM conversations WHERE id = ? AND owner = ?",
-            (conversation_id, owner),
-        ).fetchone()
-        if owner_row is None:
-            raise PermissionError("Conversation not found")
-        rows = connection.execute(
-            "SELECT role, display_text, context_text, image_urls FROM messages WHERE conversation_id = ? ORDER BY id",
-            (conversation_id,),
-        ).fetchall()
+    if not conversation_exists(owner, conversation_id):
+        raise PermissionError("Conversation not found")
+    rows = _request(
+        "GET",
+        "messages",
+        params={
+            "select": "role,display_text,context_text,image_urls",
+            "conversation_id": f"eq.{conversation_id}",
+            "order": "id.asc",
+            "limit": "1000",
+        },
+    )
     return [
         {
             "role": row["role"],
             "content": row["display_text"],
             "context_text": row["context_text"],
-            "image_urls": json.loads(row["image_urls"]),
+            "image_urls": row.get("image_urls") or [],
         }
         for row in rows
     ]
@@ -125,29 +127,60 @@ def save_exchange(
     image_urls: list[str],
     answer: str,
 ) -> None:
+    conversations = _request(
+        "GET",
+        "conversations",
+        params={
+            "select": "id,title",
+            "id": f"eq.{conversation_id}",
+            "owner": f"eq.{owner}",
+            "limit": "1",
+        },
+    )
+    if not conversations:
+        raise PermissionError("Conversation not found")
+
+    existing_messages = _request(
+        "GET",
+        "messages",
+        params={
+            "select": "id",
+            "conversation_id": f"eq.{conversation_id}",
+            "limit": "1",
+        },
+    )
+    title = conversations[0]["title"]
+    if not existing_messages:
+        title = " ".join(display_text.split())[:48] or "Image chat"
+
     now = _now()
-    with _connection() as connection:
-        conversation = connection.execute(
-            "SELECT title FROM conversations WHERE id = ? AND owner = ?",
-            (conversation_id, owner),
-        ).fetchone()
-        if conversation is None:
-            raise PermissionError("Conversation not found")
-        has_messages = connection.execute(
-            "SELECT 1 FROM messages WHERE conversation_id = ? LIMIT 1",
-            (conversation_id,),
-        ).fetchone()
-        title = conversation["title"]
-        if has_messages is None:
-            title = " ".join(display_text.split())[:48] or "Image chat"
-        connection.execute(
-            "UPDATE conversations SET title = ?, model = ?, updated_at = ? WHERE id = ? AND owner = ?",
-            (title, model, now, conversation_id, owner),
-        )
-        connection.executemany(
-            "INSERT INTO messages (conversation_id, role, display_text, context_text, image_urls, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (conversation_id, "user", display_text, context_text, json.dumps(image_urls), now),
-                (conversation_id, "assistant", answer, answer, "[]", now),
-            ],
-        )
+    _request(
+        "POST",
+        "messages",
+        payload=[
+            {
+                "conversation_id": conversation_id,
+                "role": "user",
+                "display_text": display_text,
+                "context_text": context_text,
+                "image_urls": image_urls,
+                "created_at": now,
+            },
+            {
+                "conversation_id": conversation_id,
+                "role": "assistant",
+                "display_text": answer,
+                "context_text": answer,
+                "image_urls": [],
+                "created_at": now,
+            },
+        ],
+        prefer="return=minimal",
+    )
+    _request(
+        "PATCH",
+        "conversations",
+        params={"id": f"eq.{conversation_id}", "owner": f"eq.{owner}"},
+        payload={"title": title, "model": model, "updated_at": now},
+        prefer="return=minimal",
+    )
