@@ -84,7 +84,7 @@ def load_skill(name):
 
 
 def knowledge_context(prompt):
-    rules = BASE_DIR / "roblox_rules.md"
+    rules = BASE_DIR / "robloxrule.md"
     parts = [rules.read_text(encoding="utf-8")] if rules.is_file() else []
     question = unicodedata.normalize("NFC", prompt.lower())
     for name, words in SKILL_ROUTES.items():
