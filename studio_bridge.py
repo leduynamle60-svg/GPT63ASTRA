@@ -339,6 +339,26 @@ def _validate_build_scene(params: dict[str, Any]) -> dict[str, Any]:
     return {"objects": clean_objects}
 
 
+def _normalize_cylinder_geometry(scene: dict[str, Any]) -> dict[str, Any]:
+    objects = scene["objects"]
+    has_vehicle_seat = any(item["class"] == "VehicleSeat" for item in objects)
+    for item in objects:
+        if item["class"] != "Part" or item["properties"].get("Shape") != "Cylinder":
+            continue
+        properties = item["properties"]
+        name = f"{item['id']} {properties.get('Name', '')}".casefold()
+        if has_vehicle_seat and any(token in name for token in ("wheel", "tire", "tyre", "bánh", "banh")):
+            properties["Size"] = [0.8, 2.4, 2.4]
+            properties["Orientation"] = [0.0, 0.0, 0.0]
+        elif any(token in name for token in ("trunk", "tree trunk", "stem", "than cay", "thân cây")):
+            size = properties.get("Size")
+            orientation = properties.get("Orientation", [0.0, 0.0, 0.0])
+            if size and size[1] > size[0] and orientation == [0.0, 0.0, 0.0]:
+                properties["Size"] = [size[1], size[0], size[2]]
+                properties["Orientation"] = [0.0, 0.0, 90.0]
+    return scene
+
+
 class Heartbeat(BaseModel):
     place_name: str = Field(default="", max_length=120)
     selection: list[dict[str, Any]] = Field(default_factory=list, max_length=25)
@@ -436,7 +456,7 @@ def validate_action(raw: Any) -> dict[str, Any]:
     elif action == "modify_selected":
         clean_params = {"properties": _properties(params.get("properties"))}
     elif action == "build_scene":
-        clean_params = _validate_build_scene(params)
+        clean_params = _normalize_cylinder_geometry(_validate_build_scene(params))
     else:
         raise ValueError("Supported actions are create_part and modify_selected")
 
