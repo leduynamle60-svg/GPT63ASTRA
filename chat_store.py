@@ -127,6 +127,7 @@ def save_exchange(
     context_text: str,
     image_urls: list[str],
     answer: str,
+    answer_context: str | None = None,
 ) -> None:
     conversations = _request(
         "GET",
@@ -171,7 +172,7 @@ def save_exchange(
                 "conversation_id": conversation_id,
                 "role": "assistant",
                 "display_text": answer,
-                "context_text": answer,
+                "context_text": answer_context or answer,
                 "image_urls": [],
                 "created_at": now,
             },

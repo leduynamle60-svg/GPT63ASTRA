@@ -167,6 +167,8 @@ local function selectedObjects()
                 Anchored = instance.Anchored,
                 Material = instance.Material.Name,
                 Transparency = instance.Transparency,
+                Orientation = vectorArray(instance.Orientation),
+                Shape = instance:IsA("Part") and instance.Shape.Name or nil,
             }
         end
         table.insert(result, item)

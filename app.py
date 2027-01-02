@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -21,7 +22,10 @@ from chat_store import (
 from studio_bridge import enqueue_action, router as studio_router, studio_context
 
 API_BASE = os.getenv("FOSTA_BASE_URL", "https://codex.fosta.app/v1").rstrip("/")
-MODELS = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
+MODELS = [
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna",
+    "claude-opus-5-5", "claude-sonnet-5", "claude-fable-5-1",
+]
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".json",
     ".html", ".css", ".toml", ".yaml", ".yml", ".csv", ".ps1", ".sh",
@@ -47,6 +51,48 @@ FALSE_STUDIO_CLAIM = re.compile(
     r"|bấm\s+(approve|apply|chấp nhận)",
     re.IGNORECASE,
 )
+
+BASE_DIR = Path(__file__).parent
+# Ghim đúng một commit để nội dung không tự đổi ngoài ý muốn
+SKILL_URL = "https://raw.githubusercontent.com/brockmartin/roblox-game-skill/3f38c3f6cce34d325b7e504bb7f39f41051d4c47/references/"
+# Từ khóa trong câu hỏi -> file skill. File đứng trước được ưu tiên.
+SKILL_ROUTES = {
+    "datastore-persistence.md": ("datastore", "lưu dữ liệu", "save data"),
+    "monetization-systems.md": ("gamepass", "robux", "cửa hàng", "shop"),
+    "inventory-systems.md": ("inventory", "túi đồ", "kho đồ"),
+    "combat-systems.md": ("combat", "chiến đấu", "súng", "kiếm", "damage", "sát thương"),
+    "multiplayer-networking.md": ("remoteevent", "remotefunction", "multiplayer", "nhiều người"),
+    "gui-systems.md": ("gui", "ui", "giao diện", "menu"),
+    "animation-vfx.md": ("animation", "hoạt ảnh", "hiệu ứng", "particle", "vfx", "tween", "âm thanh", "camera"),
+    "performance-optimization.md": ("lag", "fps", "tối ưu"),
+    "security-hardening.md": ("hack", "exploit", "bảo mật"),
+    "sharp-edges.md": ("lỗi", "bug", "error"),
+}
+_skill_cache = {}
+
+
+def load_skill(name):
+    if name not in _skill_cache:
+        try:
+            response = requests.get(SKILL_URL + name, timeout=15)
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            print(f"Không tải được skill {name}: {exc}")
+            return ""
+        _skill_cache[name] = response.content.decode("utf-8")
+    return _skill_cache[name]
+
+
+def knowledge_context(prompt):
+    rules = BASE_DIR / "robloxrule.md"
+    parts = [rules.read_text(encoding="utf-8")] if rules.is_file() else []
+    question = unicodedata.normalize("NFC", prompt.lower())
+    for name, words in SKILL_ROUTES.items():
+        if any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", question) for word in words):
+            parts.append(load_skill(name))
+            break  # tối đa 1 file mỗi câu hỏi để đỡ tốn token
+    return "\n\n".join(parts)
+
 
 def get_file_path(item):
     if isinstance(item, str):
@@ -107,6 +153,49 @@ def parse_studio_action(answer):
     return None
 
 
+def parse_questions(text):
+    """Tìm JSON {"ask": {"questions": [...]}} trong câu trả lời, tối đa 3 câu."""
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", text or ""):
+        try:
+            payload, _ = decoder.raw_decode(text, match.start())
+            items = payload["ask"]["questions"]
+            questions = [
+                {"question": str(q["question"]), "options": [str(o) for o in q.get("options", [])][:4]}
+                for q in items[:3]
+            ]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if questions:
+            return questions
+    return []
+
+
+def show_questions(conversation_id, request: gr.Request):
+    """Hiện khung câu hỏi nếu tin nhắn cuối của model đang hỏi."""
+    questions = []
+    if conversation_id:
+        rows = load_messages(get_owner(request), conversation_id)
+        if rows and rows[-1]["role"] == "assistant":
+            questions = parse_questions(rows[-1]["context_text"])
+    updates = [gr.update(visible=bool(questions)), questions]
+    for index in range(3):
+        q = questions[index] if index < len(questions) else None
+        updates.append(gr.update(visible=bool(q), label=q["question"] if q else "",
+                                 choices=q["options"] if q else [], value=None))
+        updates.append(gr.update(visible=bool(q), value=""))
+    return updates
+
+
+def submit_answers(questions, conversation_id, model, r1, t1, r2, t2, r3, t3, request: gr.Request):
+    lines = [
+        f"- {q['question']} → {(typed or '').strip() or picked or 'tùy bạn'}"
+        for q, picked, typed in zip(questions, (r1, r2, r3), (t1, t2, t3))
+    ]
+    message = {"text": "Trả lời:\n" + "\n".join(lines) + "\nLàm luôn đi.", "files": []}
+    return submit_message(message, conversation_id, model, request)
+
+
 def get_owner(request):
     return str(getattr(request, "username", None) or os.getenv("CHAT_USERNAME", "admin"))[:120]
 
@@ -160,7 +249,7 @@ def ask_model(prompt, history, model, image_urls):
 
     api_input = [{
         "role": "system",
-        "content": f"{SYSTEM_PROMPT}\n\nCurrent Studio state: {studio_context()}",
+        "content": f"{SYSTEM_PROMPT}\n\n{knowledge_context(prompt)}\n\nCurrent Studio state: {studio_context()}",
     }]
     recent_history = (history or [])[-20:]
     image_turns = {
@@ -207,18 +296,24 @@ def ask_model(prompt, history, model, image_urls):
         for output in data.get("output", []) if output.get("type") == "message"
         for part in output.get("content", []) if isinstance(part, dict)
     )
+    questions = parse_questions(answer)
+    if questions:
+        reply = "Mình cần hỏi thêm, bạn chọn ở khung bên dưới nhé:\n" + "\n".join(
+            f"{i}. {q['question']}" for i, q in enumerate(questions, 1))
+        asked = json.dumps({"ask": {"questions": questions}}, ensure_ascii=False)
+        return reply, f"{reply}\n{asked}"
     action = parse_studio_action(answer)
     if action:
         queued, detail = enqueue_action(action)
         if queued:
-            return f"Đã gửi lệnh sang Roblox Studio: {detail}. Plugin sẽ tự áp dụng sau vài giây; script draft vẫn bị tắt để ông kiểm tra."
-        return f"Mình chưa gửi được lệnh sang Studio: {detail}"
+            reply = f"Đã gửi lệnh sang Roblox Studio: {detail}. Plugin sẽ tự áp dụng sau vài giây; script draft vẫn bị tắt để ông kiểm tra."
+            return reply, f"{reply}\nLệnh đã gửi: {json.dumps(action, ensure_ascii=False)}"
+        reply = f"Mình chưa gửi được lệnh sang Studio: {detail}"
+        return reply, f"{reply}\nLệnh bị từ chối: {json.dumps(action, ensure_ascii=False)}"
+    reply = answer or "Model chưa trả về nội dung."
     if FALSE_STUDIO_CLAIM.search(answer) or STUDIO_BUILD_REQUEST.search(prompt):
-        return (
-            "Chưa có lệnh nào được gửi sang Roblox Studio. Model chưa trả về proposal dạng dữ liệu mà plugin hiểu được, "
-            "nên plugin sẽ không có gì để tự áp dụng. Hãy gửi lại yêu cầu sau khi plugin kết nối."
-        )
-    return answer or "Model chưa trả về nội dung."
+        reply += "\n\n(Lưu ý: chưa có lệnh nào được gửi sang Roblox Studio.)"
+    return reply, reply
 
 
 def submit_message(message, conversation_id, model, request: gr.Request):
@@ -242,6 +337,7 @@ def submit_message(message, conversation_id, model, request: gr.Request):
         raise gr.Error("Hãy nhập tin nhắn hoặc đính kèm ảnh/tài liệu.")
 
     history = load_messages(owner, conversation_id)
+    answer_context = None
     direct_action = parse_studio_action(context_text)
     if direct_action:
         queued, detail = enqueue_action(direct_action)
@@ -250,8 +346,8 @@ def submit_message(message, conversation_id, model, request: gr.Request):
         else:
             answer = f"Chưa gửi được lệnh sang Studio: {detail}"
     else:
-        answer = ask_model(context_text, history, model, image_urls)
-    save_exchange(owner, conversation_id, model, display_text, context_text, image_urls, answer)
+        answer, answer_context = ask_model(context_text, history, model, image_urls)
+    save_exchange(owner, conversation_id, model, display_text, context_text, image_urls, answer, answer_context)
     updated_history = load_messages(owner, conversation_id)
     return (
         display_messages(updated_history),
@@ -293,6 +389,14 @@ with gr.Blocks(title="Chat AI") as app:
                     label="Model",
                 )
                 chatbot = gr.Chatbot(height="68vh", elem_id="chat-area")
+                questions_state = gr.State([])
+                question_inputs = []
+                with gr.Column(visible=False) as question_panel:
+                    for _ in range(3):
+                        question_inputs.append(gr.Radio(choices=[], visible=False, interactive=True))
+                        question_inputs.append(gr.Textbox(show_label=False, visible=False,
+                                                          placeholder="Hoặc tự gõ câu trả lời..."))
+                    answer_button = gr.Button("Làm luôn", variant="primary")
                 textbox = gr.MultimodalTextbox(
                     file_count="multiple",
                     placeholder="Nhắn tin hoặc bấm + để gửi ảnh/tài liệu...",
@@ -300,26 +404,35 @@ with gr.Blocks(title="Chat AI") as app:
                 )
                 active_conversation = gr.State()
 
+        panel_outputs = [question_panel, questions_state, *question_inputs]
+        chat_outputs = [chatbot, textbox, conversation_picker, active_conversation]
+        refresh = dict(fn=show_questions, inputs=[active_conversation], outputs=panel_outputs)
+
         app.load(
             fn=load_for_user,
             inputs=[],
             outputs=[conversation_picker, chatbot, active_conversation],
-        )
+        ).then(**refresh)
         conversation_picker.change(
             fn=select_conversation,
             inputs=[conversation_picker],
             outputs=[chatbot, active_conversation],
-        )
+        ).then(**refresh)
         new_chat_button.click(
             fn=start_conversation,
             inputs=[model_picker],
             outputs=[conversation_picker, chatbot, active_conversation],
-        )
+        ).then(**refresh)
         textbox.submit(
             fn=submit_message,
             inputs=[textbox, active_conversation, model_picker],
-            outputs=[chatbot, textbox, conversation_picker, active_conversation],
-        )
+            outputs=chat_outputs,
+        ).then(**refresh)
+        answer_button.click(
+            fn=submit_answers,
+            inputs=[questions_state, active_conversation, model_picker, *question_inputs],
+            outputs=chat_outputs,
+        ).then(**refresh)
 
 server = FastAPI(title="Chat AI Roblox Bridge")
 server.include_router(studio_router)
