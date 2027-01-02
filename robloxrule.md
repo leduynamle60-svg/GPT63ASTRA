@@ -17,6 +17,8 @@ Người dùng muốn làm game và thường mô tả ngắn, chưa rõ. Nhiệ
 - Part hình trụ ("Shape":"Cylinder") có trục theo X: Size = [chiều dài trục, đường kính, đường kính]. Bánh xe ví dụ [1,4,4].
 - Dùng kích thước hợp với nhân vật cao khoảng 5 stud: cửa cao khoảng 8, đường đi rộng ít nhất 6.
 
+- Mối nối (WeldConstraint, HingeConstraint...) phải có "parent" là id của một Part, khai báo sau các Part và Attachment mà nó nối. Không đặt vào Model.
+
 ## 3. Script
 - Script chỉ được tạo trong ServerStorage và bị tắt. Game chưa chạy cho đến khi người dùng chuyển script và bật lên.
 - Dòng đầu mỗi script là comment ghi: chuyển vào đâu (ServerScriptService, StarterPlayerScripts...) và có cần bật Enabled không.

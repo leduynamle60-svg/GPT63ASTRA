@@ -277,6 +277,16 @@ def _validate_build_scene(params: dict[str, Any]) -> dict[str, Any]:
         if parent == object_id or (parent not in _ALLOWED_ROOTS and parent not in ids):
             raise ValueError(f"Parent {parent} must refer to an earlier object or an allowed service")
         parent_class = classes.get(parent)
+        # Model hay đặt mối nối vào Model: chuyển về Part mà nó nối tới.
+        if (class_name in _CONSTRAINT_CLASSES or class_name == "Motor6D") and parent_class not in _BASEPART_CLASSES:
+            item_refs = item.get("references")
+            if isinstance(item_refs, dict):
+                target = item_refs.get("Part0") or item_refs.get("Attachment0")
+                if isinstance(target, str):
+                    if classes.get(target) == "Attachment":
+                        target = next((o["parent"] for o in clean_objects if o["id"] == target), None)
+                    if classes.get(target) in _BASEPART_CLASSES:
+                        parent, parent_class = target, classes[target]
         if class_name in _BASEPART_CLASSES and parent not in {"Workspace"} and parent_class != "Model":
             raise ValueError("BaseParts must be parented to Workspace or a Model")
         if class_name == "Attachment" and parent_class not in _BASEPART_CLASSES:
@@ -337,26 +347,6 @@ def _validate_build_scene(params: dict[str, Any]) -> dict[str, Any]:
         clean_objects.append({"id": object_id, "class": class_name, "parent": parent,
                               "properties": clean_props, "references": refs})
     return {"objects": clean_objects}
-
-
-def _normalize_cylinder_geometry(scene: dict[str, Any]) -> dict[str, Any]:
-    objects = scene["objects"]
-    has_vehicle_seat = any(item["class"] == "VehicleSeat" for item in objects)
-    for item in objects:
-        if item["class"] != "Part" or item["properties"].get("Shape") != "Cylinder":
-            continue
-        properties = item["properties"]
-        name = f"{item['id']} {properties.get('Name', '')}".casefold()
-        if has_vehicle_seat and any(token in name for token in ("wheel", "tire", "tyre", "bánh", "banh")):
-            properties["Size"] = [0.8, 2.4, 2.4]
-            properties["Orientation"] = [0.0, 0.0, 0.0]
-        elif any(token in name for token in ("trunk", "tree trunk", "stem", "than cay", "thân cây")):
-            size = properties.get("Size")
-            orientation = properties.get("Orientation", [0.0, 0.0, 0.0])
-            if size and size[1] > size[0] and orientation == [0.0, 0.0, 0.0]:
-                properties["Size"] = [size[1], size[0], size[2]]
-                properties["Orientation"] = [0.0, 0.0, 90.0]
-    return scene
 
 
 class Heartbeat(BaseModel):
@@ -456,7 +446,7 @@ def validate_action(raw: Any) -> dict[str, Any]:
     elif action == "modify_selected":
         clean_params = {"properties": _properties(params.get("properties"))}
     elif action == "build_scene":
-        clean_params = _normalize_cylinder_geometry(_validate_build_scene(params))
+        clean_params = _validate_build_scene(params)
     else:
         raise ValueError("Supported actions are create_part and modify_selected")
 
