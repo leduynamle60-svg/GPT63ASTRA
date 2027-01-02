@@ -84,7 +84,7 @@ def load_skill(name):
 
 
 def knowledge_context(prompt):
-    rules = BASE_DIR / "robloxrule.md"
+    rules = BASE_DIR / "roblox_rules.md"
     parts = [rules.read_text(encoding="utf-8")] if rules.is_file() else []
     question = unicodedata.normalize("NFC", prompt.lower())
     for name, words in SKILL_ROUTES.items():
@@ -131,6 +131,28 @@ def read_attachments(files):
     return image_urls[:8], document_text
 
 
+def close_missing_braces(text):
+    """Model đôi khi quên dấu } ở cuối. Chỉ bù tối đa 2 dấu }, không đoán nội dung bị cắt."""
+    stack, in_string, escaped = [], False, False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "{[":
+            stack.append(char)
+        elif char in "}]" and stack:
+            stack.pop()
+    if not in_string and stack in (["{"], ["{", "{"]):
+        return text + "}" * len(stack)
+    return text
+
+
 def parse_studio_action(answer):
     text = answer.strip()
     fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE)
@@ -139,6 +161,7 @@ def parse_studio_action(answer):
     marker = text.find('"studio_action"')
     if marker < 0:
         return None
+    text = close_missing_braces(text)
     decoder = json.JSONDecoder()
     start = text.rfind("{", 0, marker)
     while start >= 0:
@@ -337,6 +360,9 @@ def ask_model(prompt, history, model, image_urls):
             return reply, f"{reply}\nLệnh đã gửi: {json.dumps(action, ensure_ascii=False)}"
         reply = f"Mình chưa gửi được lệnh sang Studio: {detail}"
         return reply, f"{reply}\nLệnh bị từ chối: {json.dumps(action, ensure_ascii=False)}"
+    if '"studio_action"' in answer:
+        reply = "Model trả về lệnh bị hỏng nên chưa gửi được sang Studio. Bạn gửi lại yêu cầu nhé."
+        return reply, f"{reply}\n{answer}"
     reply = answer or "Model chưa trả về nội dung."
     if FALSE_STUDIO_CLAIM.search(answer) or STUDIO_BUILD_REQUEST.search(prompt):
         reply += "\n\n(Lưu ý: chưa có lệnh nào được gửi sang Roblox Studio.)"
