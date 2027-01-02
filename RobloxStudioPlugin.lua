@@ -298,6 +298,19 @@ local function applyCommand(command)
         }
 
         local function convertValue(className, property, value)
+            if className == "ParticleEmitter" then
+                if property == "Color" then return ColorSequence.new(toColor(value)) end
+                if property == "Size" then return NumberSequence.new(value) end
+                if property == "Lifetime" or property == "Speed" then return NumberRange.new(value[1], value[2]) end
+                if property == "SpreadAngle" then return Vector2.new(value[1], value[2]) end
+                return value
+            end
+            if property == "SecondaryColor" or property == "SparkleColor" then
+                return toColor(value)
+            end
+            if (className == "Fire" or className == "Smoke") and property == "Size" then
+                return value
+            end
             if property == "Color" or property == "BackgroundColor3" or property == "TextColor3" then
                 return toColor(value)
             end

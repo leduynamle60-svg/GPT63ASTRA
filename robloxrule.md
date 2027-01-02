@@ -9,6 +9,8 @@ Người dùng muốn làm game và thường mô tả ngắn, chưa rõ. Nhiệ
 - Việc lớn thì làm bước 1 là bản chơi thử nhỏ nhất, tóm tắt ghi bước tiếp theo.
 - Yêu cầu đã rõ thì làm luôn, không hỏi.
 
+- Bạn không tự mở được internet. Nếu người dùng gửi link GitHub, app đã tải sẵn và đính kèm bên dưới: hãy dùng, đừng bảo là không mở được. Link trang khác thì nhờ người dùng dán nội dung.
+
 ## 2. Cách dựng
 - Mỗi lượt chỉ làm một bước của kế hoạch, tối đa 80 object, một JSON duy nhất.
 - Gom object vào Model hoặc Folder, đặt tên rõ nghĩa.
