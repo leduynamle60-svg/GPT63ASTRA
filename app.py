@@ -239,6 +239,38 @@ def start_conversation(model, request: gr.Request):
     return gr.update(choices=dropdown_choices(owner), value=conversation_id), [], conversation_id
 
 
+def read_answer(response, model):
+    """Lấy chữ trả lời từ JSON thường hoặc từ stream (các dòng "data: ...")."""
+    body = response.content.decode("utf-8", errors="replace").strip()
+    try:
+        events = [json.loads(body)]
+    except ValueError:
+        events = []
+        for line in body.splitlines():
+            if line.startswith("data:"):
+                try:
+                    events.append(json.loads(line[5:]))
+                except ValueError:
+                    pass  # ví dụ "data: [DONE]"
+    final, deltas = "", ""
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "response.output_text.delta":
+            deltas += event.get("delta", "")
+        data = event.get("response") or event
+        final = "".join(
+            part.get("text", "")
+            for output in data.get("output") or [] if output.get("type") == "message"
+            for part in output.get("content", []) if isinstance(part, dict)
+        ) or final
+    answer = final or deltas
+    if not answer:
+        print(f"API không có câu trả lời, model={model}: {body[:1000]!r}")
+        raise gr.Error(f"Model {model} không trả về câu trả lời đọc được: {body[:300] or '(rỗng)'}")
+    return answer
+
+
 def ask_model(prompt, history, model, image_urls):
     key = os.getenv("FOSTA_API_KEY")
     if not key:
@@ -282,7 +314,7 @@ def ask_model(prompt, history, model, image_urls):
         response = requests.post(
             f"{API_BASE}/responses",
             headers={"Authorization": f"Bearer {key}"},
-            json={"model": model, "input": api_input},
+            json={"model": model, "input": api_input, "stream": False},
             timeout=180,
         )
     except requests.RequestException as exc:
@@ -290,12 +322,7 @@ def ask_model(prompt, history, model, image_urls):
     if not response.ok:
         raise gr.Error(f"API trả về lỗi {response.status_code}: {response.text[:500]}")
 
-    data = response.json()
-    answer = "".join(
-        part.get("text", "")
-        for output in data.get("output", []) if output.get("type") == "message"
-        for part in output.get("content", []) if isinstance(part, dict)
-    )
+    answer = read_answer(response, model)
     questions = parse_questions(answer)
     if questions:
         reply = "Mình cần hỏi thêm, bạn chọn ở khung bên dưới nhé:\n" + "\n".join(
