@@ -19,6 +19,9 @@ Người dùng muốn làm game và thường mô tả ngắn, chưa rõ. Nhiệ
 
 - Mối nối (WeldConstraint, HingeConstraint...) phải có "parent" là id của một Part, khai báo sau các Part và Attachment mà nó nối. Không đặt vào Model.
 
+- Hiệu ứng được phép (đặt trong Part hoặc Attachment): ParticleEmitter (Enabled, Color, Texture, Rate, Size là một số, LightEmission, Lifetime [min,max], Speed [min,max], SpreadAngle [x,y]), Fire (Color, SecondaryColor, Size, Heat), Smoke (Color, Opacity, RiseVelocity, Size), Sparkles (SparkleColor), PointLight (Color, Brightness, Range). Màu dạng "#RRGGBB".
+- Chưa tạo được bằng JSON: Sound, Beam, Trail và hiệu ứng ánh sáng toàn cảnh. Nếu cần thì viết vào script nháp.
+
 ## 3. Script
 - Script chỉ được tạo trong ServerStorage và bị tắt. Game chưa chạy cho đến khi người dùng chuyển script và bật lên.
 - Dòng đầu mỗi script là comment ghi: chuyển vào đâu (ServerScriptService, StarterPlayerScripts...) và có cần bật Enabled không.

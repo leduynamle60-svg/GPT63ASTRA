@@ -34,6 +34,19 @@ _ALLOWED_CLASSES = {
     "UIListLayout", "UIGridLayout", "UIPadding", "UICorner", "UIStroke", "UIAspectRatioConstraint",
     "KeyframeSequence", "Keyframe", "Pose", "Script", "LocalScript", "ModuleScript",
 }
+# Hiệu ứng: mỗi thuộc tính là (kiểu, nhỏ nhất, lớn nhất)
+_EFFECT_PROPERTIES = {
+    "ParticleEmitter": {"Enabled": "bool", "Color": "color", "Texture": "asset", "Rate": ("number", 0, 200),
+                        "Size": ("number", 0, 10), "LightEmission": ("number", 0, 1),
+                        "Lifetime": ("range", 0, 20), "Speed": ("range", -100, 100), "SpreadAngle": ("pair", -180, 180)},
+    "PointLight": {"Enabled": "bool", "Color": "color", "Brightness": ("number", 0, 10), "Range": ("number", 0, 60)},
+    "Fire": {"Enabled": "bool", "Color": "color", "SecondaryColor": "color",
+             "Size": ("number", 2, 30), "Heat": ("number", -25, 25)},
+    "Smoke": {"Enabled": "bool", "Color": "color", "Opacity": ("number", 0, 1),
+              "RiseVelocity": ("number", -25, 25), "Size": ("number", 0.1, 100)},
+    "Sparkles": {"Enabled": "bool", "SparkleColor": "color"},
+}
+_ALLOWED_CLASSES |= set(_EFFECT_PROPERTIES)
 _BASEPART_CLASSES = {"Part", "WedgePart", "CornerWedgePart", "TrussPart", "Seat", "VehicleSeat"}
 _GUI_CLASSES = {"ScreenGui", "Frame", "ScrollingFrame", "TextLabel", "TextButton", "TextBox"}
 _TEXT_GUI_CLASSES = {"TextLabel", "TextButton", "TextBox"}
@@ -118,7 +131,33 @@ _ENUMS = {
 }
 
 
+def _validate_effect_property(class_name: str, key: str, value: Any) -> Any:
+    rule = _EFFECT_PROPERTIES[class_name].get(key)
+    if rule is None:
+        raise ValueError(f"{key} is not allowed on {class_name}")
+
+    def is_number(v, low, high):
+        return not isinstance(v, bool) and isinstance(v, (int, float)) and low <= v <= high
+
+    if rule == "bool" and isinstance(value, bool):
+        return value
+    if rule == "color" and isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return value.upper()
+    if rule == "asset" and isinstance(value, str) and re.fullmatch(r"rbxassetid://[0-9]{1,20}", value):
+        return value
+    if isinstance(rule, tuple):
+        kind, low, high = rule
+        if kind == "number" and is_number(value, low, high):
+            return value
+        if kind in {"range", "pair"} and isinstance(value, (list, tuple)) and len(value) == 2 \
+                and all(is_number(v, low, high) for v in value) and (kind == "pair" or value[0] <= value[1]):
+            return [float(v) for v in value]
+    raise ValueError(f"Invalid value for {class_name}.{key}")
+
+
 def _validate_scene_property(class_name: str, key: str, value: Any) -> Any:
+    if class_name in _EFFECT_PROPERTIES and key != "Name":
+        return _validate_effect_property(class_name, key, value)
     common = {"Name"}
     basepart = {"Size", "Position", "Orientation", "Color", "Material", "Transparency", "Anchored", "CanCollide", "CanTouch", "CanQuery", "Massless", "Shape"}
     gui = {"Size", "Position", "AnchorPoint", "BackgroundColor3", "BackgroundTransparency", "BorderSizePixel", "Visible", "ZIndex", "Rotation", "ClipsDescendants", "AutomaticSize"}
@@ -307,6 +346,8 @@ def _validate_build_scene(params: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Poses must be parented to a Keyframe or another Pose")
         if class_name == "SpecialMesh" and parent_class not in _BASEPART_CLASSES:
             raise ValueError("SpecialMesh must be parented to a BasePart")
+        if class_name in _EFFECT_PROPERTIES and parent_class not in _BASEPART_CLASSES | {"Attachment"}:
+            raise ValueError(f"{class_name} must be parented to a BasePart or Attachment")
         if class_name == "Animator" and parent_class not in {"Humanoid", "AnimationController"}:
             raise ValueError("Animator must be parented to a Humanoid or AnimationController")
         if class_name in {"Humanoid", "AnimationController"} and parent_class != "Model":
